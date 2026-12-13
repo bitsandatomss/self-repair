@@ -18,7 +18,7 @@ import numpy as np
 from .damage import Damage
 from .functional import RecoveryConfig, TrialResult, evaluate_repair
 from .patterns import make_pattern_state
-from .rules import RULES, TotalisticRule
+from .rules import RULES, TotalisticRule, format_counts
 from .tessellation import Boundary, MAX_NEIGHBORS, Tessellation, coerce_tessellation
 
 
@@ -53,8 +53,8 @@ class RuleGenome:
         )
 
     def to_bs(self) -> str:
-        birth = "".join(str(c) for c in sorted(self.birth))
-        survival = "".join(str(c) for c in sorted(self.survival))
+        birth = format_counts(self.birth)
+        survival = format_counts(self.survival)
         return f"B{birth}/S{survival}"
 
     def key(self) -> tuple[tuple[int, ...], tuple[int, ...]]:

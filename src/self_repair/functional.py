@@ -69,6 +69,7 @@ class TrialResult:
     quality: float = 0.0
     survived: bool = False
     exact_steps: int = 0
+    initial_density_gap: float = 0.0
 
     def to_dict(self, *, include_series: bool = False) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -98,6 +99,7 @@ class TrialResult:
             "exact_steps": self.exact_steps,
         }
         if include_series:
+            data["initial_density_gap"] = self.initial_density_gap
             data["distances"] = list(self.distances)
             data["density_distances"] = list(self.density_distances)
         return data
@@ -169,12 +171,19 @@ def evaluate_repair(
     density_distances: list[float] = []
     reference_density_end = reference_density_start
     damaged_density_end = float(damaged.mean())
+    initial_density_gap = abs(reference_density_start - damaged_density_end)
 
+    reference_failure = None
     for _ in range(horizon):
         reference = automaton.step(reference)
         damaged = automaton.step(damaged)
         distances.append(hamming(reference, damaged))
         reference_density_end = float(reference.mean())
+        if reference_failure is None:
+            if reference_density_end < recovery.min_reference_density:
+                reference_failure = "reference_died"
+            elif reference_density_end > recovery.max_reference_density:
+                reference_failure = "reference_saturated_end"
         damaged_density_end = float(damaged.mean())
         density_distances.append(
             abs(reference_density_end - damaged_density_end)
@@ -204,10 +213,8 @@ def evaluate_repair(
         degenerate_reason = "reference_empty"
     elif reference_density_start > recovery.max_reference_density:
         degenerate_reason = "reference_saturated"
-    elif reference_density_end < recovery.min_reference_density:
-        degenerate_reason = "reference_died"
-    elif reference_density_end > recovery.max_reference_density:
-        degenerate_reason = "reference_saturated_end"
+    else:
+        degenerate_reason = reference_failure
 
     valid = degenerate_reason is None
     window = min(recovery.sustain, len(distances))
@@ -235,6 +242,7 @@ def evaluate_repair(
         reference_density_end=reference_density_end,
         damaged_density_end=damaged_density_end,
         density_distances=density_distances,
+        initial_density_gap=initial_density_gap,
         recovery_time=recovery_time,
         recovered=bool(recovery_time is not None and valid),
         density_recovered=bool(density_recovered and valid),

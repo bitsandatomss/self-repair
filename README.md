@@ -11,8 +11,148 @@ The repository provides an exact automaton engine, a library of damage
 operators, a recovery metric with explicit degeneracy guards, a benchmark
 matrix, and an evolutionary search for rules that repair damage robustly.
 
-It is deliberately an exact baseline. A learned surrogate or RL policy should
-be compared against this harness rather than trusted on its own.
+The `study` command compares five search methods under the same exact
+simulation budget. It freezes each shortlist before evaluating it on unseen
+seeds and tougher conditions.
+
+## Sequential design arena
+
+After installing with `python -m pip install -e ".[dev]"`, run
+
+```powershell
+python -m self_repair arena
+Start-Process results/arena/index.html
+```
+
+For a small reproducibility check, use
+
+```powershell
+python -m self_repair arena --episodes 2 --depth 3 --size 8 --warmup 1 --horizon 5 --repeats 1 --output results/smoke
+```
+
+The arena runs a paired experiment. Each method starts each episode with
+the same random rule and edits one previously untouched bit per step.
+The designer sees the result of every edit, including edits that reduce
+fitness. It learns across episodes within a repeat. Runs share initial
+random streams for rule starts, edit sampling and attack sampling.
+
+| Arm | Designer credit | Edit guidance | Damage selection |
+| --- | --- | --- | --- |
+| immediate | Current reward | Policy only | Uniform |
+| delayed | Discounted future rewards including current step | Policy only | Uniform |
+| forecast | Discounted | Policy and learned rollout | Uniform |
+| duel | Discounted | Policy and learned rollout | Independent learned policy |
+
+Compare adjacent rows to assess each addition. These controls use different
+search paths and trial counts from the five-way study below. Compare arms
+within the same experiment. Two default repeats are exploratory.
+
+### Learning and verification
+
+- **Designer.** Each action samples a candidate from a softmax over its
+  birth/survival indicators. After a complete path, REINFORCE updates the
+  policy with reward-to-go and a moving baseline for each step position.
+  The default discount is 0.9. Training reward combines 70% fixed-panel
+  score and 30% challenge score, both measured by exact simulation using
+  the study scoring rule below. To distinguish failures that spread by
+  different amounts, 10% of that reward is replaced by a containment term
+  with the same panel weights. Each valid trial contributes initial damage
+  divided by initial plus residual damage. Invalid trials contribute zero.
+  This term never enters finalist ranking or verification.
+- **Effective dynamics.** Online ridge regression learns a joint one-step
+  transition for Hamming fraction and absolute density gap. Inputs include
+  their interactions and the rule bits scaled by Hamming fraction. Zero
+  disagreement remains zero. Only valid training trajectories update the
+  model. To compare edits, every proposal starts at a hypothetical 5%
+  disagreement and 1% density gap. Four times its predicted mean disagreement
+  over the final five steps is subtracted from its policy logit. These
+  forecasts influence sampling only. The frozen model is evaluated separately
+  from each valid test trial's observed post-damage state, recursively, with
+  no later observations. The report compares absolute errors against persistence.
+  The two variables omit spatial arrangement, boundary and damage identity.
+- **Attacker.** A separate contextual softmax policy sees the edited rule.
+  It chooses flips, killing, a lesion, a column stripe or scrambling, then
+  learns from mean residual harm (one minus quality, zero for invalid trials).
+  It has its own weights, random stream and reward baseline. Damage budgets
+  vary by operator, so a preference can reflect severity as well as geometry.
+- **Verification.** Each edit consumes eight fixed trials and four attack
+  trials. Select the strongest rule on the fixed trials alone, breaking ties
+  by first occurrence. Freeze both policies before the same 96 held-out
+  trials used in the study. Revisited rules consume the full budget.
+  The default is six four-edit episodes, two repeats and four arms.
+
+`results/arena/arena.json` records settings, edit paths, attack probabilities,
+challenge trajectories, returns, policy weights, learned coefficients,
+stepwise forecast errors, held-out trajectories and exact budgets.
+Attack probabilities follow the order of the top-level `attacks` array.
+Forecast error pairs are ordered by Hamming fraction then density gap.
+Use `python -m self_repair arena --help` for controls. Reusing an output
+directory replaces its index and arena JSON.
+
+## Run a discovery study
+
+From the repository root with Python 3.10 or newer, run
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m self_repair study
+Start-Process results/study/index.html
+```
+
+For a quick smoke test on another geometry, run
+
+```powershell
+python -m self_repair study --tessellation hexagonal --size 8 --budget 6 --bootstrap 3 --finalists 1 --repeats 1 --warmup 2 --horizon 6 --output results/hex
+```
+
+Each output directory contains a standalone HTML report and `study.json`.
+The JSON includes the protocol settings, every proposed rule, parent,
+pre-evaluation score prediction where applicable, learned weights, exact
+step counts and the verification trials with distance series. Reusing a
+directory replaces these two files. Repeat with the same arguments to replay
+the study. Timings vary by machine and load.
+
+### What the comparison tests
+
+Each default repeat starts all five methods with the same eight uniformly
+sampled rules. Each method screens 32 distinct rules **including** those eight.
+The four local methods toggle one birth or survival bit of the highest-scoring
+rule with unseen neighbors. Ties favor the earlier evaluation.
+
+| Method | How the next rule is selected |
+| --- | --- |
+| random | Uniform sampling without replacement across the full bit space |
+| evolution | Uniform random unseen edit of the strongest available parent |
+| policy | Softmax over candidate bits with REINFORCE updates from exact score improvement over the parent |
+| fixed | Same policy with a ridge score estimate fitted only on the shared starting set |
+| adaptive | Refit ridge estimates after each observation, favor uncertain scores and penalize weak predicted conditions |
+
+The policy is a one-step contextual bandit reset for each repeat. The
+adaptive method uses a fixed panel of challenges. Its uncertainty estimates
+are ranking heuristics. It does not learn a separate adversarial policy.
+Surrogates estimate outcomes, not the next grid state.
+
+### Protocol and interpretation
+
+- Screening uses two seeds, density 0.35, a 16×16 grid, wrap and dead
+  boundaries, 5% flips and a radius-2 disk. Each trial has 12 warm-up and
+  24 post-damage steps. Use an even size to preserve wrapped triangular parity.
+- Three finalists each face four fresh seeds, both original and doubled
+  dimensions, all three boundaries, and two extra challenges (15% flips and
+  a two-row stripe). This yields 24 conditions and 96 trials per finalist.
+  Repeat number `i` (zero-based) uses seeds `seed + 6*i` through
+  `seed + 6*i + 5` in order. No verification result enters training.
+- The study requires a valid trial and **zero mismatches throughout the last
+  five steps**. Invalid trials count as misses. The ordinary benchmark's
+  tolerance-based `recovered` flag is still recorded in raw trials.
+  Rank by 50% mean recovery, 30% worst condition recovery and 20% residual
+  quality (invalid trials contribute zero quality).
+- A provisional confirmation requires 80% overall recovery and at least
+  50% in every verification condition. These are configurable in source as
+  study conventions, not scientific constants. Four seeds give coarse
+  estimates. The reported spread across repeats is descriptive. Use more
+  repeats and fresh seeds before claiming an advantage or tuning to this panel.
+  Confirmation counts can include the same rule in different repeats.
 
 ## Why the measurement needs care
 
@@ -363,20 +503,19 @@ examples/           library-level example
 - Totalistic rules cannot express all interesting automata. The search results
   should be read as evidence about this rule family, not about all cellular
   automata.
-- This repository measures behaviour and learns a small, deliberately auditable
-  surrogate. It does not yet train a control policy.
+- For twelve-neighbor rules write multi-digit counts in brackets, for
+  example `B3[10]/S[11][12]`. Compact `B10/S` still denotes counts 1 and 0.
+  Older exports with unbracketed multi-digit counts may be ambiguous.
 
 ## Roadmap
 
 Surrogate-assisted search, surrogate auditing, cross-geometry transfer and
 condition-level failure mining are implemented. The remaining extensions are:
 
-1. **Policy-guided design.** Treat rule/topology/initial-condition edits as
-   actions and learn a search policy that transfers across rule families and
-   tessellations.
-2. **Learned effective dynamics.** Search for compressed state representations
-   and transition rules that predict coarse behaviour when microscopic
-   forecasting fails.
+1. **Transferable policies.** Extend the sequential rule editor to topology
+   and initial-condition edits across rule families and tessellations.
+2. **Spatial dynamics.** Compare learned spatial representations against the
+   arena's two-variable transition model on held-out trajectories.
 3. **Transfer-aware search.** Use the transfer penalty as a search objective, so
    that the search prefers rules that generalise across tessellations.
 

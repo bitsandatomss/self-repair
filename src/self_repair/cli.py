@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from .audit import AUDIT_MODES, AuditComparison, compare_audit_modes
+from .arena import Arena, run_arena
+from .arena_report import save_arena
 from .benchmark import (
     DEFAULT_DAMAGES,
     DEFAULT_RULES,
@@ -19,9 +21,11 @@ from .benchmark import (
 from .damage import Damage
 from .functional import RecoveryConfig, evaluate_repair
 from .patterns import make_pattern_state
+from .report import save_study
 from .rules import get_rule
 from .search import SearchConfig, evolve
 from .stress import StressConfig, StressResult, stress_test
+from .study import Study, run_study
 from .surrogate import compare_search
 from .tessellation import Tessellation, coerce_boundary, coerce_tessellation
 from .transfer import TransferComparison, compare_transfer_modes
@@ -265,6 +269,35 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    arena = sub.add_parser(
+        "arena", help="Compare sequential rule design and learned damage",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    for name, description in {
+        "episodes": "training paths per run", "depth": "edits per path",
+        "repeats": "paired experiments", "seed": "first random seed",
+        "size": "even training grid width", "warmup": "pre-damage steps",
+        "horizon": "post-damage steps", "discount": "future reward discount",
+    }.items():
+        default = getattr(Arena, name)
+        arena.add_argument("--" + name, type=type(default), default=default, help=description)
+    arena.add_argument("--tessellation", choices=[t.value for t in Tessellation],
+                       default=Arena.tessellation.value, help="neighbor geometry")
+    arena.add_argument("--output", type=Path, default=Path("results/arena"), help="report directory")
+
+    study = sub.add_parser(
+        "study", help="Compare five search methods on held-out damage trials",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    for name in ("budget", "bootstrap", "finalists", "repeats", "seed", "size", "warmup", "horizon"):
+        study.add_argument("--" + name, type=int, default=getattr(Study, name),
+                           help={"size": "even training grid width", "budget": "rules per method",
+                                 "bootstrap": "shared initial rules", "finalists": "rules to verify",
+                                 "repeats": "paired experiments", "seed": "first random seed",
+                                 "warmup": "pre-damage steps", "horizon": "post-damage steps"}[name])
+    study.add_argument("--tessellation", choices=[t.value for t in Tessellation],
+                       default=Study.tessellation.value)
+    study.add_argument("--output", type=Path, default=Path("results/study"))
 
     run_parser = sub.add_parser("run", help="benchmark rules and damage operators")
     run_parser.add_argument(
@@ -821,6 +854,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command in ("arena", "study"):
+            options = {key: value for key, value in vars(args).items()
+                       if key not in {"command", "output"}}
+            options["tessellation"] = Tessellation(args.tessellation)
+            if args.command == "arena":
+                report = run_arena(Arena(**options), progress=lambda line: print(line, flush=True))
+                save_arena(report, args.output)
+                print(f"wrote {args.output / 'index.html'} and {args.output / 'arena.json'}")
+                return 0
+            report = run_study(Study(**options), progress=lambda line: print(line, flush=True))
+            save_study(report, args.output)
+            print(f"wrote {args.output / 'index.html'} and {args.output / 'study.json'}")
+            return 0
         if args.command == "run":
             return _command_run(args)
         if args.command == "search":

@@ -18,7 +18,13 @@ from .tessellation import (
 
 
 def _digits(text: str) -> frozenset[int]:
-    return frozenset(int(ch) for ch in text if ch.isdigit())
+    if not re.fullmatch(r"(?:[0-9]|\[1[0-2]\])*", text):
+        raise ValueError(f"invalid neighbor counts: {text!r}")
+    return frozenset(int(token.strip("[]")) for token in re.findall(r"\[1[0-2]\]|[0-9]", text))
+
+
+def format_counts(counts: frozenset[int]) -> str:
+    return "".join(str(c) if c < 10 else f"[{c}]" for c in sorted(counts))
 
 
 def parse_bs(spec: str) -> tuple[frozenset[int], frozenset[int]]:
@@ -27,7 +33,7 @@ def parse_bs(spec: str) -> tuple[frozenset[int], frozenset[int]]:
     text = spec.strip().upper().replace(" ", "").replace("-", "")
     if not text:
         raise ValueError("empty rule specification")
-    if not re.fullmatch(r"[BS/0-9]+", text):
+    if not re.fullmatch(r"[BS/0-9\[\]]+", text):
         raise ValueError(
             f"cannot parse rule {spec!r}; expected B<counts>/S<counts>"
         )
@@ -78,8 +84,8 @@ class TotalisticRule:
         return cls(birth=birth, survival=survival, name=name)
 
     def to_bs(self) -> str:
-        birth = "".join(str(c) for c in sorted(self.birth))
-        survival = "".join(str(c) for c in sorted(self.survival))
+        birth = format_counts(self.birth)
+        survival = format_counts(self.survival)
         return f"B{birth}/S{survival}"
 
     def step(
